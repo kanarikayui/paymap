@@ -103,6 +103,64 @@ export function normalizeDataset(ds) {
 }
 
 /**
+ * format 3 の1次元の配列（次元の値の全組み合わせ順、先頭の次元が外側）を cells（キー → 配列）に戻す。
+ * 値には scale を掛けて元の単位に戻す。全ての値が null の組み合わせはデータなしとして入れない。
+ * @param {object[]} dims 配列に含まれる次元（分割ファイルでは先頭の次元を除いたもの）
+ * @param {number} n 所得階級の数
+ * @param {(number|null)[]} data
+ * @param {number} scale
+ * @param {string[]} prefix キーの先頭に付ける値（分割ファイルの先頭の次元の値）
+ * @param {object} cells 書き込み先
+ */
+export function decodeCells(dims, n, data, scale, prefix = [], cells = {}) {
+  const sizes = dims.map((d) => d.values.length);
+  const combos = sizes.reduce((a, b) => a * b, 1);
+  if (data.length !== combos * n) throw new Error(`データの長さが合いません（${data.length} ≠ ${combos} × ${n}）`);
+  const idx = sizes.map(() => 0);
+  for (let c = 0; c < combos; c++) {
+    const arr = data.slice(c * n, (c + 1) * n);
+    if (arr.some((v) => v !== null)) {
+      const key = [...prefix, ...dims.map((d, j) => d.values[idx[j]])].join("|");
+      cells[key] = arr.map((v) => (v === null ? null : v * scale));
+    }
+    // 最後の次元から順に繰り上げる
+    for (let j = sizes.length - 1; j >= 0; j--) {
+      if (++idx[j] < sizes[j]) break;
+      idx[j] = 0;
+    }
+  }
+  return cells;
+}
+
+/**
+ * 分割されたデータセットで、選択に必要な分割ファイルの番号（先頭の次元の値の位置）を返す。
+ * 読み込み済みかどうかは問わない。分割されていなければ空の配列。
+ */
+export function neededParts(ds, sels) {
+  if (!ds.parts) return [];
+  const d0 = ds.dims[0];
+  const out = new Set();
+  for (const sel of sels) {
+    const i = d0.values.indexOf(sel[d0.key] ?? d0.total);
+    if (i >= 0 && ds.parts[i]) out.add(i);
+  }
+  return [...out];
+}
+
+/**
+ * 選択に対応するデータがあるか。分割ファイルを読み込んでいない場合は、そのファイルがあればデータがあるとみなす。
+ */
+export function mayHaveData(datasets, sel, totals) {
+  return datasets.some((ds) => {
+    const key = datasetKey(ds, sel, totals);
+    if (key === null) return false;
+    if (ds.cells[key]) return true;
+    const [i] = neededParts(ds, [sel]);
+    return i !== undefined && !ds.loadedParts?.has(i);
+  });
+}
+
+/**
  * 複数のデータセットの次元をまとめる。
  * @returns {{key, name, total, values}[]} 先に出てきた順
  */

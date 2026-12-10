@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   locate, quantile, bracketIndex, pickDataset, datasetKey, normalizeDataset, unionDims,
+  decodeCells, neededParts, mayHaveData,
 } from "../docs/stats.js";
 
 const B = [
@@ -110,4 +111,37 @@ test("次元をまとめ、合計を先頭にする", () => {
   ]);
   assert.deepEqual(u.map((d) => d.key), ["sex", "x:業種"]);
   assert.deepEqual(u[0].values, ["男女計", "男", "女"]);
+});
+
+test("1次元の配列を cells に戻す（scale を掛け、データなしの組み合わせは除く）", () => {
+  const dims = [
+    { key: "sex", total: "男女計", values: ["男女計", "男"] },
+    { key: "status", total: "雇用者", values: ["雇用者", "正規", "非正規"] },
+  ];
+  const data = [1, 2, 3, 4, null, null, 5, null, null, null, 7, 8];
+  const cells = decodeCells(dims, 2, data, 100);
+  assert.deepEqual(cells, {
+    "男女計|雇用者": [100, 200],
+    "男女計|正規": [300, 400],
+    "男|雇用者": [500, null],
+    "男|非正規": [700, 800],
+  });
+  // 分割ファイル: 先頭の次元の値をキーの先頭に付ける
+  const part = decodeCells(dims.slice(1), 1, [1, null, 2], 1, ["東京都"]);
+  assert.deepEqual(part, { "東京都|雇用者": [1], "東京都|非正規": [2] });
+  assert.throws(() => decodeCells(dims, 2, [1, 2], 1));
+});
+
+test("分割されたデータセットは、読み込む前はファイルがあればデータありとみなす", () => {
+  const dims = [{ key: "region", total: "全国", values: ["全国", "北海道", "青森県"] }, { key: "sex", total: "男女計", values: ["男女計"] }];
+  const d = { ...ds("p", dims, { "全国|男女計": [1, 1] }), parts: [true, true, false], loadedParts: new Set([0]) };
+  const totals = { region: "全国", sex: "男女計" };
+  assert.deepEqual(neededParts(d, [{ region: "北海道", sex: "男女計" }, { region: "全国", sex: "男女計" }]), [1, 0]);
+  assert.deepEqual(neededParts(d, [{ region: "青森県" }]), []);
+  assert.equal(mayHaveData([d], { region: "全国", sex: "男女計" }, totals), true);
+  assert.equal(mayHaveData([d], { region: "北海道", sex: "男女計" }, totals), true);
+  assert.equal(mayHaveData([d], { region: "青森県", sex: "男女計" }, totals), false);
+  d.loadedParts.add(1); // 読み込んだのにデータが無ければ、データなし
+  assert.equal(mayHaveData([d], { region: "北海道", sex: "男女計" }, totals), false);
+  assert.deepEqual(neededParts(ds("q", dims, {}), [{ region: "全国" }]), []);
 });

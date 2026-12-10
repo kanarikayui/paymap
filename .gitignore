@@ -1,3 +1,5 @@
 __pycache__/
 *.pyc
 node_modules/
+# Excel から作る途中の CSV（scripts/build_data.py で作り直せる）
+data/**/*.csv

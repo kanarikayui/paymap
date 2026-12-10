@@ -154,3 +154,4 @@ code { font-size: 0.9em; }
 .source-dl div { display: contents; }
 .source-dl dt { color: var(--text-secondary); }
 .source-dl dd { margin: 0; }
+.chart-credit { margin-top: 2px; }

@@ -206,14 +206,72 @@ class OptionsTest(unittest.TestCase):
             self.assertEqual(rc, 0)
             rc = cv.main([str(FIX / "synthetic_shugyo.csv"), "--id", "pref", "--out", tmp])
             self.assertEqual(rc, 0)
-            m = json.loads((Path(tmp) / "manifest.json").read_text(encoding="utf-8"))
+            m = read_gz(Path(tmp) / "manifest.json.gz")
             ids = [d["id"] for d in m["datasets"]]
             self.assertEqual(ids, ["roudou-koyou-2023", "roudou-koyou-2022", "shugyo-pref-2022"])
             self.assertTrue(all(d["synthetic"] for d in m["datasets"]))
             # 同じものを再変換しても重複しない
             cv.main([str(FIX / "synthetic_shugyo.csv"), "--id", "pref", "--out", tmp])
-            m = json.loads((Path(tmp) / "manifest.json").read_text(encoding="utf-8"))
+            m = read_gz(Path(tmp) / "manifest.json.gz")
             self.assertEqual(len(m["datasets"]), 3)
+            self.assertEqual(m["datasets"][0]["file"], "roudou-koyou-2023.json.gz")
+            self.assertEqual(m["datasets"][0]["multiplier"], 10000)
+
+
+def read_gz(path):
+    import gzip
+    return json.loads(gzip.decompress(Path(path).read_bytes()).decode("utf-8"))
+
+
+class EncodeTest(unittest.TestCase):
+    """画面に送る形（format 3）への変換。"""
+
+    def test_dense_and_scale(self):
+        ds = {"id": "x", "dims": [{"key": "sex", "name": "性別", "total": "男女計", "values": ["男女計", "男", "女"]}],
+              "brackets": [{"label": "a", "lo": 0, "hi": 1}, {"label": "b", "lo": 1, "hi": None}],
+              "cells": {"男女計": [300, 500], "女": [None, 200]}}
+        body, parts = cv.encode_dataset(ds)
+        self.assertEqual(parts, {})
+        self.assertEqual(body["format"], 3)
+        self.assertEqual(body["scale"], 100)
+        # 男女計, 男（データなし）, 女 の順に、階級の数ずつ並ぶ
+        self.assertEqual(body["data"], [3, 5, None, None, None, 2])
+        self.assertNotIn("cells", body)
+        self.assertNotIn("survey", body)  # 説明は manifest にだけ書く
+
+    def test_non_integer_values_keep_scale_1(self):
+        ds = {"id": "x", "dims": [], "brackets": [{"label": "a", "lo": 0, "hi": None}], "cells": {"": [1.5]}}
+        body, _ = cv.encode_dataset(ds)
+        self.assertEqual((body["scale"], body["data"]), (1, [1.5]))
+
+    def test_split_large_dataset(self):
+        (ds,) = run("synthetic_shugyo.csv", source="shugyo", dataset_id="pref")
+        with tempfile.TemporaryDirectory() as tmp:
+            old = Path(tmp) / f"{ds['id']}.json"
+            old.write_text("{}", encoding="utf-8")
+            saved = cv.SPLIT_THRESHOLD
+            cv.SPLIT_THRESHOLD = 10
+            try:
+                main = cv.write_dataset(Path(tmp), ds)
+            finally:
+                cv.SPLIT_THRESHOLD = saved
+            self.assertFalse(old.exists())  # 以前の形式のファイルは消す
+            body = read_gz(main)
+            self.assertNotIn("data", body)
+            regions = body["dims"][0]["values"]
+            self.assertEqual(len(body["parts"]), len(regions))
+            i = regions.index("全国")
+            part = read_gz(Path(tmp) / ds["id"] / f"{i}.json.gz")
+            rest = body["dims"][1:]
+            combos = 1
+            for d in rest:
+                combos *= len(d["values"])
+            self.assertEqual(len(part["data"]), combos * len(body["brackets"]))
+            # 「全国|男|15～24歳|雇用者」の最初の階級を探す
+            idx = 0
+            for d, v in zip(rest, ("男", "15～24歳", "雇用者")):
+                idx = idx * len(d["values"]) + d["values"].index(v)
+            self.assertEqual(part["data"][idx * len(body["brackets"])] * body["scale"], 2946)
 
 
 if __name__ == "__main__":

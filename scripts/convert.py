@@ -10,12 +10,13 @@
            1つの絞り込み項目（--wide-dim で指定。例: 性別）の値。
 
 使い方の例:
-  python scripts/convert.py raw/shugyo2022.csv --source shugyo --id pref \
+  python scripts/convert.py shugyo2022.csv --source shugyo --id pref \
       --url "https://www.e-stat.go.jp/dbview?sid=0004008500"
-  python scripts/convert.py raw/minkan2023.csv --source minkan --id sex \
+  python scripts/convert.py minkan2023.csv --source minkan --id sex \
       --format wide --wide-dim 性別 --year 2023 --unit 千人
 
-出力は docs/data/<source>-<id>-<年>.json。docs/data/manifest.json に登録される。
+出力は docs/data/<source>-<id>-<年>.json.gz（gzip で圧縮した JSON）。docs/data/manifest.json.gz に登録される。
+組み合わせが多いデータセットは、docs/data/<source>-<id>-<年>/<番号>.json.gz に分けて出力する。
 標準ライブラリのみで動作する。
 """
 
@@ -621,9 +622,11 @@ def convert(path: Path, *, dataset_id: str, source: str = "shugyo", fmt_name: st
         if blanks:
             log(f"{y}年: 空欄の値が {blanks} 件あります（欠損として扱います）")
 
+        # 公表値は丸められている（例: 100人単位）ため、階級ごとの丸めの誤差の分は許容する
+        rounding = _scale_of([v for arr in cells.values() for v in arr]) * len(atoms) / 2
         mismatch = sum(1 for key, arr in cells.items()
                        if totals.get(key) is not None and all(v is not None for v in arr)
-                       and sum(arr) > totals[key] * 1.01 + 1)
+                       and sum(arr) > totals[key] * 1.01 + rounding + 1)
         if mismatch:
             log(f"{y}年 警告: {mismatch} 個の組み合わせで階級の合計が総数を超えています。小計行が混ざっていないか確認してください。")
 
@@ -674,23 +677,120 @@ def convert(path: Path, *, dataset_id: str, source: str = "shugyo", fmt_name: st
     return datasets
 
 
-MANIFEST_KEYS = ("id", "source", "survey", "title", "tableNo", "year", "population", "unit", "url", "synthetic")
+MANIFEST_KEYS = ("id", "source", "survey", "title", "tableNo", "year", "population", "unit", "multiplier",
+                 "url", "synthetic")
+
+# 組み合わせの数がこれを超えるデータセットは、先頭の次元（例: 都道府県）の値ごとに別ファイルに分ける。
+# 画面では選んだ値と合計（例: 全国）のファイルだけを読み込む。
+SPLIT_THRESHOLD = 1000
+
+
+def _gzip_json(obj) -> bytes:
+    """JSON を gzip で圧縮する。同じ内容なら同じバイト列になるよう、時刻は 0 に固定する。"""
+    import gzip
+    text = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+    return gzip.compress(text.encode("utf-8"), compresslevel=9, mtime=0)
+
+
+def _scale_of(values: list) -> int:
+    """全ての値を割り切る最大の整数（例: 100人単位の統計なら 100）。整数でない値があれば 1。"""
+    from math import gcd
+    g = 0
+    for v in values:
+        if v is None:
+            continue
+        if not float(v).is_integer():
+            return 1
+        g = gcd(g, int(v))
+    return g or 1
+
+
+def _dense(dims: list[dict], cells: dict[str, list], n: int, scale: int, prefix: tuple = ()) -> list:
+    """cells を、次元の値の全組み合わせ順（先頭の次元が外側）に並べた1次元の配列にする。
+
+    1つの組み合わせにつき所得階級の数（n）だけ値が並ぶ。データの無い組み合わせはすべて null。
+    """
+    from itertools import product
+    out: list = []
+    for combo in product(*[d["values"] for d in dims]):
+        arr = cells.get("|".join(prefix + combo))
+        if arr is None:
+            out.extend([None] * n)
+        else:
+            out.extend(None if v is None else fmt(v / scale) for v in arr)
+    return out
+
+
+def encode_dataset(ds: dict) -> tuple[dict, dict[int, dict]]:
+    """画面に送る形（format 3）に変換する。戻り値は (本体, {分割番号: 分割ファイルの内容})。
+
+    転送量を減らすため、次の工夫をしている。
+      - 人数を「キーの文字列 → 配列」ではなく、組み合わせ順の1次元の配列で持つ（キーの文字列を送らない）。
+      - 全ての値に共通する約数（scale）で割り、桁数を減らす（画面で scale を掛けて元に戻す）。
+      - 出典などの説明は manifest.json.gz にだけ書き、本体には画面の計算に必要な項目だけを入れる。
+      - 組み合わせが多いデータセットは、先頭の次元の値ごとに別ファイルにする。
+    """
+    dims = [{k: d[k] for k in ("key", "name", "total", "values")} for d in ds["dims"]]
+    n = len(ds["brackets"])
+    scale = _scale_of([v for arr in ds["cells"].values() for v in arr])
+    body = {"format": 3, "dims": dims, "brackets": ds["brackets"], "scale": scale}
+    combos = 1
+    for d in dims:
+        combos *= len(d["values"])
+    if dims and len(dims[0]["values"]) > 1 and combos > SPLIT_THRESHOLD:
+        parts = {}
+        for i, v in enumerate(dims[0]["values"]):
+            if any(k.split("|", 1)[0] == v for k in ds["cells"]):
+                parts[i] = {"data": _dense(dims[1:], ds["cells"], n, scale, (v,))}
+        body["parts"] = [i in parts for i in range(len(dims[0]["values"]))]
+        return body, parts
+    body["data"] = _dense(dims, ds["cells"], n, scale)
+    return body, {}
+
+
+def write_dataset(out_dir: Path, ds: dict) -> Path:
+    """データセットを docs/data/<id>.json.gz（分割したときは <id>/<番号>.json.gz も）に書き出す。"""
+    import shutil
+    body, parts = encode_dataset(ds)
+    main_path = out_dir / f"{ds['id']}.json.gz"
+    part_dir = out_dir / ds["id"]
+    # 以前の形式・以前の分割のファイルを消す
+    (out_dir / f"{ds['id']}.json").unlink(missing_ok=True)
+    if part_dir.is_dir():
+        shutil.rmtree(part_dir)
+    main_path.write_bytes(_gzip_json(body))
+    if parts:
+        part_dir.mkdir()
+        for i, content in parts.items():
+            (part_dir / f"{i}.json.gz").write_bytes(_gzip_json(content))
+    return main_path
+
+
+def read_manifest(out_dir: Path) -> dict:
+    """manifest.json.gz（以前の形式の manifest.json）を読む。無ければ空の一覧。"""
+    import gzip
+    gz = out_dir / "manifest.json.gz"
+    if gz.exists():
+        return json.loads(gzip.decompress(gz.read_bytes()).decode("utf-8"))
+    old = out_dir / "manifest.json"
+    if old.exists():
+        return json.loads(old.read_text(encoding="utf-8"))
+    return {"datasets": []}
 
 
 def update_manifest(out_dir: Path, datasets: list[dict]) -> None:
-    mpath = out_dir / "manifest.json"
-    manifest = {"datasets": []}
-    if mpath.exists():
-        manifest = json.loads(mpath.read_text(encoding="utf-8"))
+    """データセットの一覧（出典などの説明を含む）を docs/data/manifest.json.gz に書く。"""
+    manifest = read_manifest(out_dir)
     ids = {ds["id"] for ds in datasets}
     entries = [d for d in manifest.get("datasets", []) if d["id"] not in ids]
     for ds in datasets:
         e = {k: ds[k] for k in MANIFEST_KEYS}
-        e["file"] = f"{ds['id']}.json"
+        e["file"] = f"{ds['id']}.json.gz"
         entries.append(e)
     entries.sort(key=lambda d: (d.get("source", "shugyo"), -d["year"], d["id"]))
     manifest["datasets"] = entries
-    mpath.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    (out_dir / "manifest.json.gz").write_bytes(_gzip_json(manifest))
+    (out_dir / "manifest.json").unlink(missing_ok=True)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -700,7 +800,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="統計の種類: shugyo=就業構造基本調査, minkan=民間給与実態統計調査, "
                         "roudou=労働力調査（詳細集計）, other=その他（既定: shugyo）")
     p.add_argument("--id", required=True,
-                   help="表の名前（英数字とハイフン。例: pref）。出力は <source>-<id>-<年>.json")
+                   help="表の名前（英数字とハイフン。例: pref）。出力は <source>-<id>-<年>.json.gz")
     p.add_argument("--format", dest="fmt", default="estat", choices=["estat", "simple", "wide"],
                    help="入力形式（既定: estat）")
     p.add_argument("--wide-dim", help="--format wide のとき、2列目以降の見出しが表す項目名（例: 性別）")
@@ -738,9 +838,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     a.out.mkdir(parents=True, exist_ok=True)
     for ds in datasets:
-        (a.out / f"{ds['id']}.json").write_text(
-            json.dumps(ds, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
-        print(f"{a.out / (ds['id'] + '.json')} を出力しました（{ds['year']}年, 組み合わせ {len(ds['cells'])} 件）")
+        path = write_dataset(a.out, ds)
+        print(f"{path} を出力しました（{ds['year']}年, 組み合わせ {len(ds['cells'])} 件）")
     update_manifest(a.out, datasets)
     return 0
 

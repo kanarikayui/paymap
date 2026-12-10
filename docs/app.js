@@ -2,13 +2,14 @@
 
 import {
   locate, quantile, pickDataset, datasetKey, normalizeDataset, unionDims, sumCounts, shares, pct,
+  decodeCells, neededParts, mayHaveData,
 } from "./stats.js";
 import { renderChart } from "./chart.js";
 import { SOURCES, sourceInfo } from "./sources.js";
 
 const $ = (id) => document.getElementById(id);
 const state = {
-  manifest: [], // データセットの一覧（manifest.json の datasets）
+  manifest: [], // データセットの一覧（manifest.json.gz の datasets）
   cache: new Map(), // データセットID → 内容
   source: null,
   year: null,
@@ -48,11 +49,64 @@ async function fetchJson(path) {
   return res.json();
 }
 
+/**
+ * データファイルを読む。gzip で圧縮されたファイル（.json.gz）はブラウザ内で伸長する。
+ * サーバーが Content-Encoding: gzip で送った場合はブラウザが伸長済みなので、先頭のバイトで判断する。
+ */
+async function fetchData(path) {
+  const res = await fetch(path, { cache: "no-cache" });
+  if (!res.ok) throw new Error(`${path}: ${res.status}`);
+  const buf = new Uint8Array(await res.arrayBuffer());
+  if (buf[0] === 0x1f && buf[1] === 0x8b) {
+    if (typeof DecompressionStream === "undefined") {
+      throw new Error("このブラウザは圧縮データの伸長（DecompressionStream）に対応していません");
+    }
+    const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"));
+    return new Response(stream).json();
+  }
+  return JSON.parse(new TextDecoder().decode(buf));
+}
+
 async function loadDataset(entry) {
   if (!state.cache.has(entry.id)) {
-    state.cache.set(entry.id, normalizeDataset(await fetchJson(`data/${entry.file}`)));
+    state.cache.set(entry.id, (async () => {
+      const body = await fetchData(`data/${entry.file}`);
+      if (body.format !== 3) return normalizeDataset({ ...entry, ...body });
+      // format 3: 説明は manifest、人数は1次元の配列。分割されていれば必要な分だけ後で読む。
+      const ds = {
+        ...entry,
+        dims: body.dims,
+        brackets: body.brackets,
+        scale: body.scale,
+        parts: body.parts || null,
+        loadedParts: new Set(),
+        partLoads: new Map(),
+        cells: {},
+      };
+      if (body.data) decodeCells(ds.dims, ds.brackets.length, body.data, ds.scale, [], ds.cells);
+      return ds;
+    })());
   }
   return state.cache.get(entry.id);
+}
+
+/** 選択の表示と比較に必要な分割ファイルを読み込む */
+async function loadParts(sels) {
+  const jobs = [];
+  for (const ds of state.datasets) {
+    for (const i of neededParts(ds, sels)) {
+      if (ds.loadedParts.has(i)) continue;
+      if (!ds.partLoads.has(i)) {
+        const path = `data/${ds.file.replace(/\.json(\.gz)?$/, "")}/${i}.json.gz`;
+        ds.partLoads.set(i, fetchData(path).then((part) => {
+          decodeCells(ds.dims.slice(1), ds.brackets.length, part.data, ds.scale, [ds.dims[0].values[i]], ds.cells);
+          ds.loadedParts.add(i);
+        }).finally(() => ds.partLoads.delete(i)));
+      }
+      jobs.push(ds.partLoads.get(i));
+    }
+  }
+  await Promise.all(jobs);
 }
 
 function dimName(dim) {
@@ -62,7 +116,47 @@ function dimName(dim) {
 // ---------------------------------------------------------------- 絞り込み
 
 function hasData(sel) {
-  return pickDataset(state.datasets, sel, state.totals) !== null;
+  return mayHaveData(state.datasets, sel, state.totals);
+}
+
+/** 比較対象: 同じ表で、就業の形態以外をすべて合計にしたもの */
+function compareSelOf(sel) {
+  return Object.fromEntries(state.dims.map((d) => [d.key, d.key === "status" ? sel.status : d.total]));
+}
+
+let selectionToken = 0;
+
+/**
+ * 選択を確定する。必要な分割ファイルを読み込み、データのある組み合わせにそろえてから表示する。
+ * 読み込み中に別の選択がされた場合は、古い方の結果を捨てる。
+ */
+async function applySelection(prev) {
+  const token = ++selectionToken;
+  let sel = resolveSelection(prev);
+  try {
+    for (let k = 0; k < 3; k++) {
+      await loadParts([sel, compareSelOf(sel)]);
+      if (token !== selectionToken) return;
+      const next = resolveSelection(sel);
+      if (state.dims.every((d) => next[d.key] === sel[d.key])) break;
+      sel = next;
+    }
+  } catch (e) {
+    if (token !== selectionToken) return;
+    showError(`データを読み込めませんでした（${e.message}）。`);
+    return;
+  }
+  state.sel = sel;
+  refreshFilters();
+  update();
+}
+
+function showError(text) {
+  $("result").hidden = true;
+  $("nodata").hidden = false;
+  setText("nodata-title", "統計データを読み込めませんでした");
+  $("nodata-help").hidden = true;
+  setText("nodata-detail", `${text}ページを再読み込みしてください。`);
 }
 
 function defaultValue(dim) {
@@ -88,7 +182,8 @@ function resolveSelection(prev) {
     if (hasData(sel)) return sel;
   }
   // それでも無ければ、存在する組み合わせのどれかを使う
-  const ds = state.datasets[0];
+  const ds = state.datasets.find((x) => Object.keys(x.cells).length > 0);
+  if (!ds) return sel;
   const first = Object.keys(ds.cells)[0].split("|");
   for (const d of state.dims) {
     const i = ds.dims.findIndex((x) => x.key === d.key);
@@ -110,11 +205,7 @@ function buildFilters() {
     span.textContent = dimName(d);
     const select = document.createElement("select");
     select.dataset.dim = d.key;
-    select.addEventListener("change", () => {
-      state.sel = resolveSelection({ ...state.sel, [d.key]: select.value });
-      refreshFilters();
-      update();
-    });
+    select.addEventListener("change", () => applySelection({ ...state.sel, [d.key]: select.value }));
     label.append(span, select);
     box.appendChild(label);
     state.selects.set(d.key, select);
@@ -221,12 +312,16 @@ function renderSource(ds) {
   $("used-data").replaceChildren(used);
 
   // 出典: {機関}「{統計名}」（{入手先}、{URL}）を加工して作成。
+  // 利用規約（政府標準利用規約・e-Stat 利用規約）に従い、出典と加工したことを、ページ下部とグラフの直下の両方に書く。
+  // グラフだけを切り取って使われても出典が分かるようにするため。
   const credit = $("credit");
-  credit.replaceChildren();
-  if (ds.synthetic) {
-    credit.textContent = "出典: なし（動作確認用の架空データです）。";
-    return;
-  }
+  credit.replaceChildren(...creditNodes(ds));
+  $("chart-credit").replaceChildren(...creditNodes(ds));
+}
+
+function creditNodes(ds) {
+  if (ds.synthetic) return [document.createTextNode("出典: なし（動作確認用の架空データです）。")];
+  const credit = document.createDocumentFragment();
   const info = sourceInfo(ds.source);
   const survey = SOURCES[ds.source] ? info.name : ds.survey;
   const head = `出典: ${info.credit.org}「${survey}」`;
@@ -250,6 +345,7 @@ function renderSource(ds) {
   credit.append(document.createTextNode(head));
   if (inner.length) credit.append(document.createTextNode("（"), ...inner, document.createTextNode("）"));
   credit.append(document.createTextNode("を加工して作成。"));
+  return [credit];
 }
 
 /**
@@ -283,9 +379,7 @@ function update() {
   const income = incomeRaw === "" ? NaN : Number(incomeRaw);
   const valid = Number.isFinite(income) && income >= 0 && income <= 100000;
 
-  // 比較対象: 同じ表で、就業の形態以外をすべて合計にしたもの
-  const compareSel = Object.fromEntries(state.dims.map((d) => [d.key, d.key === "status" ? sel.status : d.total]));
-  const compare = findCompare(ds, key, compareSel);
+  const compare = findCompare(ds, key, compareSelOf(sel));
 
   const loc = valid ? locate(ds.brackets, counts, income) : null;
   const label = describe(sel);
@@ -377,24 +471,33 @@ async function selectSourceYear(source, year) {
   state.source = source;
   state.year = years.includes(year) ? year : years[0];
   const entries = state.manifest.filter((d) => d.source === source && d.year === state.year);
-  state.datasets = await Promise.all(entries.map(loadDataset));
+  const token = ++selectionToken;
+  let datasets;
+  try {
+    datasets = await Promise.all(entries.map(loadDataset));
+  } catch (e) {
+    showError(`データを読み込めませんでした（${e.message}）。`);
+    return;
+  }
+  if (token !== selectionToken) return;
+  $("nodata").hidden = true;
+  state.datasets = datasets;
   state.dims = unionDims(state.datasets);
   state.totals = Object.fromEntries(state.dims.map((d) => [d.key, d.total]));
   fillYears();
   buildFilters();
-  state.sel = resolveSelection(state.sel);
-  refreshFilters();
   renderSourceInfo();
-  update();
+  await applySelection(state.sel);
 }
 
 async function init() {
   try {
-    const manifest = await fetchJson("data/manifest.json");
+    const manifest = await fetchData("data/manifest.json.gz")
+      .catch(() => fetchJson("data/manifest.json")); // 以前の形式（圧縮なし）
     state.manifest = (manifest.datasets || []).map((d) => ({ ...d, source: d.source || "shugyo" }));
   } catch (e) {
     $("nodata").hidden = false;
-    setText("nodata-detail", `data/manifest.json を読み込めませんでした（${e.message}）。`);
+    setText("nodata-detail", `data/manifest.json.gz を読み込めませんでした（${e.message}）。`);
     return;
   }
   if (!state.manifest.length) {

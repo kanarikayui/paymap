@@ -16,8 +16,8 @@
 
     <main>
       <section id="nodata" class="card notice" hidden>
-        <h2>統計データがまだありません</h2>
-        <p>e-Stat からダウンロードした CSV を変換して <code>data/</code> に置くと表示されます。手順はリポジトリの README.md を参照してください。</p>
+        <h2 id="nodata-title">統計データがまだありません</h2>
+        <p id="nodata-help">統計のファイルを変換して <code>docs/data/</code> に置くと表示されます。手順はリポジトリの README.md を参照してください。</p>
         <p id="nodata-detail" class="muted"></p>
       </section>
 
@@ -61,6 +61,7 @@
         <div class="legend" id="legend"></div>
         <div class="chart" id="chart"></div>
         <p id="open-note" class="small"></p>
+        <p id="chart-credit" class="small muted chart-credit"></p>
         <ul id="warnings" class="warnings"></ul>
 
         <details class="table-view">
