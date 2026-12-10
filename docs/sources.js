@@ -1,7 +1,8 @@
 // 統計ごとの説明と表示設定。
 // 変換スクリプトの --source に対応する。データに無い統計は画面に出ない。
 
-const ESTAT_CREDIT = "政府統計の総合窓口（e-Stat）のデータを加工して作成。";
+// 出典表記の部品。画面には「出典: {機関}「{統計名}」（{入手先}、{URL}）を加工して作成。」と表示する。
+const ESTAT = "政府統計の総合窓口（e-Stat）";
 
 export const SOURCES = {
   shugyo: {
@@ -12,7 +13,7 @@ export const SOURCES = {
     target: "15歳以上で、ふだん収入を得る仕事をしている人（有業者）。自営業者・役員・非正規の人も含む。",
     income: "主な仕事からの年間収入・収益（税込み）。調査日の前1年間。副業・年金・資産収入は含まない。自営業者は売上ではなく収益。",
     notes: ["都道府県・性別・年齢・就業の形態で絞り込める唯一の統計です。"],
-    credit: ESTAT_CREDIT,
+    credit: { org: "総務省", via: ESTAT },
     dimNames: { region: "都道府県", sex: "性別", age: "年齢", status: "就業の形態" },
     statusDefault: [/^雇用者/, /^正規/],
     smallPopulation: 100000,
@@ -28,7 +29,7 @@ export const SOURCES = {
       "所得階級は「100万円超200万円以下」のように上限を含む区切りです。",
       "表によって、1年を通じて勤務した人だけを対象にしている場合があります。使用データの表題を確認してください。",
     ],
-    credit: "国税庁「民間給与実態統計調査」を加工して作成。",
+    credit: { org: "国税庁", via: "国税庁ホームページ" },
     dimNames: { sex: "性別", age: "年齢", status: "雇用形態" },
     statusDefault: [/^給与所得者/, /^正規/],
     smallPopulation: 100000,
@@ -41,7 +42,7 @@ export const SOURCES = {
     target: "役員を除く雇用者。",
     income: "仕事からの年間収入（税込み、過去1年間）。",
     notes: ["人数は万人単位で公表されているため、人数の少ない階級は丸めによる誤差が大きくなります。"],
-    credit: ESTAT_CREDIT,
+    credit: { org: "総務省", via: ESTAT },
     dimNames: { sex: "性別", age: "年齢", status: "雇用形態" },
     statusDefault: [/^役員を除く雇用者/, /^雇用者/],
     smallPopulation: 1000000,
@@ -54,7 +55,7 @@ export const SOURCES = {
     target: "",
     income: "",
     notes: [],
-    credit: "",
+    credit: { org: "", via: "" },
     dimNames: {},
     statusDefault: [],
     smallPopulation: 100000,

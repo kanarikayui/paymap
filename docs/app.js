@@ -214,24 +214,42 @@ function renderSourceInfo() {
 }
 
 function renderSource(ds) {
-  const box = $("used-data");
-  box.replaceChildren();
-  const p = document.createElement("p");
-  p.className = "small";
   const name = [ds.survey, ds.tableNo, ds.title].filter(Boolean).join(" ");
-  p.append(document.createTextNode(`使用データ: ${name}（${yearLabel(ds.source, ds.year)}、単位: ${ds.unit}）`));
-  if (ds.url && /^https:\/\//.test(ds.url)) {
-    p.append(document.createTextNode(" "));
+  const used = document.createElement("p");
+  used.className = "small";
+  used.textContent = `使用データ: ${name}（${yearLabel(ds.source, ds.year)}、単位: ${ds.unit}）`;
+  $("used-data").replaceChildren(used);
+
+  // 出典: {機関}「{統計名}」（{入手先}、{URL}）を加工して作成。
+  const credit = $("credit");
+  credit.replaceChildren();
+  if (ds.synthetic) {
+    credit.textContent = "出典: なし（動作確認用の架空データです）。";
+    return;
+  }
+  const info = sourceInfo(ds.source);
+  const survey = SOURCES[ds.source] ? info.name : ds.survey;
+  const head = `出典: ${info.credit.org}「${survey}」`;
+  const url = ds.url && /^https:\/\//.test(ds.url) ? ds.url : "";
+  // 入手先は URL のドメインから判断し、無ければ統計ごとの既定値を使う
+  const host = url ? new URL(url).hostname : "";
+  const via = host.endsWith("e-stat.go.jp") ? "政府統計の総合窓口（e-Stat）"
+    : host.endsWith("nta.go.jp") ? "国税庁ホームページ"
+      : info.credit.via;
+  const inner = [];
+  if (via) inner.push(document.createTextNode(via));
+  if (url) {
+    if (inner.length) inner.push(document.createTextNode("、"));
     const a = document.createElement("a");
-    a.href = ds.url;
+    a.href = url;
     a.rel = "noopener";
     a.target = "_blank";
-    a.textContent = "表のページ";
-    p.appendChild(a);
+    a.textContent = url;
+    inner.push(a);
   }
-  box.appendChild(p);
-  const info = sourceInfo(ds.source);
-  setText("credit", `出典: ${info.credit || `${ds.survey}を加工して作成。`}`);
+  credit.append(document.createTextNode(head));
+  if (inner.length) credit.append(document.createTextNode("（"), ...inner, document.createTextNode("）"));
+  credit.append(document.createTextNode("を加工して作成。"));
 }
 
 /**
