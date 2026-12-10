@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>日本の年収分布と自分の位置</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <div class="viz-root">
+    <header class="page-header">
+      <h1>日本の年収分布と自分の位置</h1>
+      <p class="lead">政府統計の所得階級別の人数から、あなたの年収が分布のどのあたりにあるかを推定します。入力した年収はこのブラウザの中だけで計算し、外部には送信しません。</p>
+    </header>
+
+    <main>
+      <section id="nodata" class="card notice" hidden>
+        <h2>統計データがまだありません</h2>
+        <p>e-Stat からダウンロードした CSV を変換して <code>data/</code> に置くと表示されます。手順はリポジトリの README.md を参照してください。</p>
+        <p id="nodata-detail" class="muted"></p>
+      </section>
+
+      <form id="form" class="card controls" hidden autocomplete="off">
+        <div class="row">
+          <label class="field">
+            <span>あなたの年収（税込・万円）</span>
+            <input id="income" type="number" inputmode="numeric" min="0" max="100000" step="1" value="400" required>
+          </label>
+          <label class="field">
+            <span>統計の年（調査年）</span>
+            <select id="year"></select>
+          </label>
+        </div>
+        <fieldset class="row filters">
+          <legend>絞り込み（任意）</legend>
+          <label class="field"><span>都道府県</span><select id="region"></select></label>
+          <label class="field"><span>性別</span><select id="sex"></select></label>
+          <label class="field"><span>年齢</span><select id="age"></select></label>
+          <label class="field"><span>就業の形態</span><select id="status"></select></label>
+        </fieldset>
+        <p id="year-note" class="muted small"></p>
+      </form>
+
+      <section id="result" class="card" hidden>
+        <div class="headline">
+          <div class="hero">
+            <div class="hero-label" id="hero-label">あなたの位置</div>
+            <div class="hero-value" id="hero-value"></div>
+            <div class="hero-sub" id="hero-sub"></div>
+          </div>
+          <dl class="stats">
+            <div><dt>推定中央値</dt><dd id="median"></dd></div>
+            <div><dt>あなたの階級</dt><dd id="your-bracket"></dd></div>
+            <div><dt>対象の推計人数</dt><dd id="population"></dd></div>
+          </dl>
+        </div>
+
+        <h2 class="chart-title" id="chart-title"></h2>
+        <div class="legend" id="legend"></div>
+        <div class="chart" id="chart"></div>
+        <p id="open-note" class="small"></p>
+        <ul id="warnings" class="warnings"></ul>
+
+        <details class="table-view">
+          <summary>表で見る</summary>
+          <div class="table-wrap"><table id="table"></table></div>
+        </details>
+      </section>
+
+      <section class="card notes">
+        <h2>計算方法と注意</h2>
+        <ul>
+          <li>「年収」は統計上の「主な仕事からの年間収入・収益」です。税込みで、副業・年金・資産収入は含みません。自営業者は売上ではなく収益（利益）です。</li>
+          <li>位置は、各所得階級の中で人が均等に分布していると仮定して推定しています。階級の幅が広いところ（例: 1000～1249万円）では誤差が大きくなります。</li>
+          <li>上限の無い最上位の階級（例: 1500万円以上）に入る場合は「上位 X% 以内」と表示します。</li>
+          <li>グラフの縦軸は「100万円あたりの割合」です。階級の幅が違っても、棒の面積が人数の割合に比例します。</li>
+          <li>統計は標本調査の推計値です。都道府県・性別・年齢を細かく絞り込むほど、標本誤差が大きくなります。</li>
+          <li>異なる調査年の金額は物価を調整していない名目額です。</li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="page-footer">
+      <div id="source"></div>
+      <p class="small muted">出典: 政府統計の総合窓口（e-Stat）のデータを加工して作成。</p>
+    </footer>
+  </div>
+</body>
+</html>
