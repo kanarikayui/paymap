@@ -1,6 +1,7 @@
 // 所得階級データから位置（パーセンタイル）や分位点を推定する計算。
 // 階級内では人が一様に分布していると仮定して線形補間する。
-// 階級は [lo, hi) の半開区間（万円）。hi が null の階級は上限の無い開放階級。
+// 階級は通常 [lo, hi) の半開区間（万円）。closed が "right" の階級は (lo, hi]（例: 100万円超200万円以下）。
+// hi が null の階級は上限の無い開放階級。
 
 /** 欠損（null）を 0 とみなした合計 */
 export function sumCounts(counts) {
@@ -18,7 +19,12 @@ export function shares(counts) {
 export function bracketIndex(brackets, income) {
   for (let i = 0; i < brackets.length; i++) {
     const b = brackets[i];
-    if (income >= b.lo && (b.hi === null || income < b.hi)) return i;
+    if (b.closed === "right") {
+      const aboveLo = i === 0 ? income >= b.lo : income > b.lo;
+      if (aboveLo && (b.hi === null || income <= b.hi)) return i;
+    } else if (income >= b.lo && (b.hi === null || income < b.hi)) {
+      return i;
+    }
   }
   // 最下位の下限より小さい（負の値など）場合は最初の階級
   return income < brackets[0].lo ? 0 : brackets.length - 1;
@@ -71,20 +77,73 @@ export function quantile(brackets, counts, p) {
   return { value: last.lo, atLeast: last.hi === null };
 }
 
-/** データセットの組み合わせキー */
-export function cellKey(sel) {
-  return [sel.region, sel.sex, sel.age, sel.status].join("|");
+// ---------------------------------------------------------------- データセット
+
+const LEGACY_DIMS = ["region", "sex", "age", "status"];
+const LEGACY_TOTALS = { region: "全国", sex: "男女計", age: "全年齢" };
+
+/**
+ * 旧形式（次元が region/sex/age/status の4つ固定）のデータセットを新形式にそろえる。
+ * 新形式: dims = [{key, name, total, values}]、cells のキーは dims の順に値を "|" でつないだもの。
+ */
+export function normalizeDataset(ds) {
+  if (Array.isArray(ds.dims)) return { source: "shugyo", synthetic: false, ...ds };
+  const dims = LEGACY_DIMS.map((key) => ({
+    key,
+    name: key,
+    total: LEGACY_TOTALS[key] ?? ds.population,
+    values: ds.dims?.[key] ?? [],
+  }));
+  return {
+    ...ds,
+    source: ds.source || "shugyo",
+    synthetic: ds.synthetic ?? /架空|テスト/.test(`${ds.survey}${ds.title}`),
+    dims,
+  };
 }
 
 /**
- * 指定の組み合わせを含むデータセットのうち、階級が最も細かいものを選ぶ。
- * 同数なら先に並んでいるものを優先する。
+ * 複数のデータセットの次元をまとめる。
+ * @returns {{key, name, total, values}[]} 先に出てきた順
  */
-export function pickDataset(datasets, key) {
+export function unionDims(datasets) {
+  const map = new Map();
+  for (const ds of datasets) {
+    for (const d of ds.dims) {
+      if (!map.has(d.key)) map.set(d.key, { key: d.key, name: d.name, total: d.total, values: [] });
+      const u = map.get(d.key);
+      for (const v of d.values) if (!u.values.includes(v)) u.values.push(v);
+    }
+  }
+  for (const u of map.values()) {
+    const i = u.values.indexOf(u.total);
+    if (i > 0) u.values.unshift(...u.values.splice(i, 1));
+  }
+  return [...map.values()];
+}
+
+/**
+ * 選択（次元キー → 値）に対応する、そのデータセットのキー。
+ * データセットに無い次元は合計（totals[次元]）が選ばれている場合だけ対応できる。
+ */
+export function datasetKey(ds, sel, totals) {
+  for (const [k, v] of Object.entries(sel)) {
+    if (!ds.dims.some((d) => d.key === k) && v !== totals[k]) return null;
+  }
+  return ds.dims.map((d) => sel[d.key] ?? d.total).join("|");
+}
+
+/**
+ * 選択に対応するデータを持つデータセットのうち、階級が最も細かいものを選ぶ。
+ * 同数なら先に並んでいるものを優先する。
+ * @returns {{ds, key} | null}
+ */
+export function pickDataset(datasets, sel, totals) {
   let best = null;
   for (const ds of datasets) {
-    if (!ds.cells[key]) continue;
-    if (!best || ds.brackets.length > best.brackets.length) best = ds;
+    const key = datasetKey(ds, sel, totals);
+    if (key === null || !ds.cells[key]) continue;
+    if (!best || ds.brackets.length > best.ds.brackets.length) best = { ds, key };
   }
   return best;
 }

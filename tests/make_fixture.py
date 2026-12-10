@@ -1,4 +1,4 @@
-"""テスト用の架空データ（e-Stat の列指向 CSV を模したもの）を生成する。
+"""テスト用の架空データ（e-Stat の列指向 CSV や手で整えた CSV を模したもの）を生成する。
 
 ここで作る数値は乱数と対数正規分布による架空の値であり、実際の統計ではない。
 e-Stat の CSV で起こり得る次の要素を意図的に含めている。
@@ -49,7 +49,8 @@ def dist(level: float, n: float) -> list[float]:
     return out
 
 
-def main(out: Path) -> None:
+def make_shugyo(out: Path) -> None:
+    """就業構造基本調査を模した e-Stat 形式（都道府県・性別・年齢・就業の形態）。"""
     rng = random.Random(20221001)
     header = ["表章項目 コード", "表章項目", "男女 コード", "男女",
               "従業上の地位・雇用形態 コード", "従業上の地位・雇用形態", "年齢 コード", "年齢",
@@ -135,5 +136,100 @@ def main(out: Path) -> None:
         w.writerows(lines)
 
 
+ROUDOU_INCOME = [("100万円未満", 0, 100), ("100～199万円", 100, 200), ("200～299万円", 200, 300),
+                 ("300～399万円", 300, 400), ("400～499万円", 400, 500), ("500～699万円", 500, 700),
+                 ("700～999万円", 700, 1000), ("1000～1499万円", 1000, 1500), ("1500万円以上", 1500, 100000)]
+
+
+def lognorm_share(lo, hi, median, sigma=0.7):
+    mu = math.log(median)
+    return lognorm_cdf(hi, mu, sigma) - lognorm_cdf(lo, mu, sigma)
+
+
+def make_roudou(out: Path) -> None:
+    """労働力調査（詳細集計）を模した e-Stat 形式。複数年・四半期を含み、単位は万人。"""
+    rng = random.Random(2023)
+    header = ["男女 コード", "男女", "雇用形態 コード", "雇用形態",
+              "仕事からの年間収入階級 コード", "仕事からの年間収入階級",
+              "時間軸（年・四半期） コード", "時間軸（年・四半期）", "/単位", "value"]
+    statuses = [("0", "役員を除く雇用者", 1.0, 5700), ("1", "正規の職員・従業員", 1.4, 3600),
+                ("2", "非正規の職員・従業員", 0.45, 2100), ("3", "パート・アルバイト", 0.35, 1500)]
+    sexes = [("0", "総数", 1.0, 1.0), ("1", "男", 1.25, 0.53), ("2", "女", 0.7, 0.47)]
+    times = [("2022000000", "2022年"), ("2023000000", "2023年"), ("2023000103", "2023年1～3月期")]
+    lines = []
+    for tc, tl in times:
+        drift = 1.0 if tc.startswith("2022") else 1.03
+        for sc, sl, slev, sshare in sexes:
+            for stc, stl, stlev, n in statuses:
+                vals = [n * sshare * lognorm_share(lo, hi, 300 * slev * stlev * drift) for _, lo, hi in ROUDOU_INCOME]
+                vals = [max(0, round(v * rng.uniform(0.95, 1.05))) for v in vals]
+                lines.append([sc, sl, stc, stl, "000", "総数", tc, tl, "万人", str(sum(vals) + 40)])
+                for i, ((lab, _, _), v) in enumerate(zip(ROUDOU_INCOME, vals), start=1):
+                    lines.append([sc, sl, stc, stl, f"{i:03d}", lab, tc, tl, "万人", str(v)])
+    with out.open("w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f, quoting=csv.QUOTE_ALL)
+        w.writerow(["統計名：", "テスト用架空データ（労働力調査を模したもの。実際の統計ではありません）"])
+        w.writerow(["表題：", "仕事からの年間収入階級，雇用形態別雇用者数（架空）"])
+        w.writerow([])
+        w.writerow(header)
+        w.writerows(lines)
+
+
+MINKAN_INCOME = [("100万円以下", 0, 100), ("100万円超200万円以下", 100, 200), ("200万円超300万円以下", 200, 300),
+                 ("300万円超400万円以下", 300, 400), ("400万円超500万円以下", 400, 500),
+                 ("500万円超600万円以下", 500, 600), ("600万円超700万円以下", 600, 700),
+                 ("700万円超800万円以下", 700, 800), ("800万円超900万円以下", 800, 900),
+                 ("900万円超1,000万円以下", 900, 1000), ("1,000万円超1,500万円以下", 1000, 1500),
+                 ("1,500万円超2,000万円以下", 1500, 2000), ("2,000万円超2,500万円以下", 2000, 2500),
+                 ("2,500万円超", 2500, 100000)]
+
+
+def make_minkan_wide(out: Path) -> None:
+    """民間給与実態統計調査を模した横持ちの簡易 CSV（行: 給与階級、列: 性別）。単位は千人。"""
+    rng = random.Random(2023)
+    cols = [("男", 2.3, 29000), ("女", 1.3, 22000)]
+    rows = []
+    data = {}
+    for name, med, n in cols:
+        data[name] = [round(n * lognorm_share(lo, hi, med * 100, 0.75) * rng.uniform(0.95, 1.05))
+                      for _, lo, hi in MINKAN_INCOME]
+    data["計"] = [a + b for a, b in zip(data["男"], data["女"])]
+    for i, (lab, _, _) in enumerate(MINKAN_INCOME):
+        rows.append([lab] + [f"{data[c][i]:,}" for c in ("男", "女", "計")])
+    rows.append(["計"] + [f"{sum(data[c]):,}" for c in ("男", "女", "計")])
+    with out.open("w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["給与階級", "男", "女", "計"])
+        w.writerows(rows)
+
+
+def make_minkan_long(out: Path) -> None:
+    """民間給与実態統計調査を模した縦持ちの簡易 CSV（年・性別・業種の列あり）。単位は千人。"""
+    rng = random.Random(2024)
+    inds = [("建設業", 1.15), ("製造業", 1.1), ("宿泊業，飲食サービス業", 0.6)]
+    with out.open("w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["年", "性別", "業種", "所得階級", "人数"])
+        for year, drift in ((2023, 1.0), (2024, 1.02)):
+            for sex, slev in (("男", 1.2), ("女", 0.7)):
+                totals = [0] * len(MINKAN_INCOME)
+                for ind, ilev in inds:
+                    vals = [round(3000 * lognorm_share(lo, hi, 400 * slev * ilev * drift, 0.7) * rng.uniform(0.9, 1.1))
+                            for _, lo, hi in MINKAN_INCOME]
+                    totals = [a + b for a, b in zip(totals, vals)]
+                    for (lab, _, _), v in zip(MINKAN_INCOME, vals):
+                        w.writerow([f"{year}年分", sex, ind, lab, v])
+                for (lab, _, _), v in zip(MINKAN_INCOME, totals):
+                    w.writerow([f"{year}年分", sex, "計", lab, v])
+
+
+def main(out_dir: Path) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    make_shugyo(out_dir / "synthetic_shugyo.csv")
+    make_roudou(out_dir / "synthetic_roudou.csv")
+    make_minkan_wide(out_dir / "synthetic_minkan_wide.csv")
+    make_minkan_long(out_dir / "synthetic_minkan_long.csv")
+
+
 if __name__ == "__main__":
-    main(Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent / "fixtures" / "synthetic_estat.csv")
+    main(Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent / "fixtures")

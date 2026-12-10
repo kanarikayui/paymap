@@ -1,7 +1,9 @@
 // 位置推定の計算のテスト（node --test で実行）
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { locate, quantile, bracketIndex, pickDataset, cellKey } from "../docs/stats.js";
+import {
+  locate, quantile, bracketIndex, pickDataset, datasetKey, normalizeDataset, unionDims,
+} from "../docs/stats.js";
 
 const B = [
   { label: "100万円未満", lo: 0, hi: 100 },
@@ -46,11 +48,66 @@ test("中央値", () => {
   assert.deepEqual(top, { value: 400, atLeast: true });
 });
 
+test("上限を含む階級（以下・超）の境界", () => {
+  const R = [
+    { label: "100万円以下", lo: 0, hi: 100, closed: "right" },
+    { label: "100万円超200万円以下", lo: 100, hi: 200, closed: "right" },
+    { label: "200万円超", lo: 200, hi: null, closed: "right" },
+  ];
+  assert.equal(bracketIndex(R, 0), 0);
+  assert.equal(bracketIndex(R, 100), 0);
+  assert.equal(bracketIndex(R, 100.5), 1);
+  assert.equal(bracketIndex(R, 200), 1);
+  assert.equal(bracketIndex(R, 201), 2);
+});
+
+const T = { region: "全国", sex: "男女計", status: "雇用者" };
+
+function ds(id, dims, cells, n = 2) {
+  return { id, dims, cells, brackets: Array.from({ length: n }, (_, i) => ({ lo: i, hi: i + 1 })) };
+}
+
 test("階級が細かいデータセットを優先する", () => {
-  const key = cellKey({ region: "全国", sex: "男女計", age: "全年齢", status: "雇用者" });
-  const a = { id: "a", brackets: [1, 2], cells: { [key]: [1, 2] } };
-  const b = { id: "b", brackets: [1, 2, 3], cells: { [key]: [1, 2, 3] } };
-  const c = { id: "c", brackets: [1, 2, 3, 4], cells: {} };
-  assert.equal(pickDataset([a, b, c], key).id, "b");
-  assert.equal(pickDataset([c], key), null);
+  const dims = [{ key: "sex", total: "男女計", values: ["男女計", "男"] }];
+  const a = ds("a", dims, { 男: [1, 2] }, 2);
+  const b = ds("b", dims, { 男: [1, 2, 3] }, 3);
+  const c = ds("c", dims, {}, 4);
+  assert.equal(pickDataset([a, b, c], { sex: "男" }, T).ds.id, "b");
+  assert.equal(pickDataset([c], { sex: "男" }, T), null);
+});
+
+test("データセットに無い次元は合計のときだけ対応する", () => {
+  const pref = ds("pref", [{ key: "region", total: "全国" }, { key: "sex", total: "男女計" }],
+    { "全国|男": [1, 1], "東京都|男": [1, 1] });
+  const nat = ds("nat", [{ key: "sex", total: "男女計" }, { key: "status", total: "雇用者" }],
+    { "男|正規": [1, 1, 1], "男|雇用者": [1, 1, 1] }, 3);
+  assert.equal(datasetKey(pref, { region: "東京都", sex: "男", status: "雇用者" }, T), "東京都|男");
+  assert.equal(datasetKey(pref, { region: "東京都", sex: "男", status: "正規" }, T), null);
+  // 全国・雇用者なら階級の細かい nat を使う
+  assert.equal(pickDataset([pref, nat], { region: "全国", sex: "男", status: "雇用者" }, T).ds.id, "nat");
+  assert.equal(pickDataset([pref, nat], { region: "東京都", sex: "男", status: "雇用者" }, T).ds.id, "pref");
+  assert.equal(pickDataset([pref, nat], { region: "東京都", sex: "男", status: "正規" }, T), null);
+});
+
+test("旧形式のデータセットを新形式にそろえる", () => {
+  const old = {
+    survey: "テスト用架空データ", title: "", population: "有業者",
+    dims: { region: ["全国"], sex: ["男女計"], age: ["全年齢"], status: ["雇用者"] },
+    cells: { "全国|男女計|全年齢|雇用者": [1] }, brackets: [],
+  };
+  const n = normalizeDataset(old);
+  assert.equal(n.source, "shugyo");
+  assert.equal(n.synthetic, true);
+  assert.deepEqual(n.dims.map((d) => d.key), ["region", "sex", "age", "status"]);
+  assert.equal(n.dims[3].total, "有業者");
+  assert.equal(datasetKey(n, { region: "全国", sex: "男女計", age: "全年齢", status: "雇用者" }, {}), "全国|男女計|全年齢|雇用者");
+});
+
+test("次元をまとめ、合計を先頭にする", () => {
+  const u = unionDims([
+    { dims: [{ key: "sex", name: "男女", total: "男女計", values: ["男", "男女計"] }] },
+    { dims: [{ key: "sex", name: "男女", total: "男女計", values: ["女"] }, { key: "x:業種", name: "業種", total: "総数", values: ["総数", "製造業"] }] },
+  ]);
+  assert.deepEqual(u.map((d) => d.key), ["sex", "x:業種"]);
+  assert.deepEqual(u[0].values, ["男女計", "男", "女"]);
 });

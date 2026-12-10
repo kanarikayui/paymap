@@ -28,16 +28,17 @@
             <input id="income" type="number" inputmode="numeric" min="0" max="100000" step="1" value="400" required>
           </label>
           <label class="field">
-            <span>統計の年（調査年）</span>
+            <span>統計の種類</span>
+            <select id="source"></select>
+          </label>
+          <label class="field">
+            <span>統計の年</span>
             <select id="year"></select>
           </label>
         </div>
-        <fieldset class="row filters">
-          <legend>絞り込み（任意）</legend>
-          <label class="field"><span>都道府県</span><select id="region"></select></label>
-          <label class="field"><span>性別</span><select id="sex"></select></label>
-          <label class="field"><span>年齢</span><select id="age"></select></label>
-          <label class="field"><span>就業の形態</span><select id="status"></select></label>
+        <fieldset class="row filters" id="filters-box">
+          <legend>絞り込み（この統計で使える項目）</legend>
+          <div class="row" id="filters"></div>
         </fieldset>
         <p id="year-note" class="muted small"></p>
       </form>
@@ -68,22 +69,33 @@
         </details>
       </section>
 
+      <section class="card notes" id="source-info" hidden>
+        <h2 id="source-name"></h2>
+        <dl class="source-dl">
+          <div><dt>作成機関</dt><dd id="source-org"></dd></div>
+          <div><dt>周期</dt><dd id="source-cycle"></dd></div>
+          <div><dt>対象</dt><dd id="source-target"></dd></div>
+          <div><dt>年収の定義</dt><dd id="source-income"></dd></div>
+        </dl>
+        <ul id="source-notes"></ul>
+      </section>
+
       <section class="card notes">
         <h2>計算方法と注意</h2>
         <ul>
-          <li>「年収」は統計上の「主な仕事からの年間収入・収益」です。税込みで、副業・年金・資産収入は含みません。自営業者は売上ではなく収益（利益）です。</li>
+          <li>「年収」の定義と対象者は統計ごとに異なります。統計の種類を切り替えて比べるときは、上の説明を確認してください。</li>
           <li>位置は、各所得階級の中で人が均等に分布していると仮定して推定しています。階級の幅が広いところ（例: 1000～1249万円）では誤差が大きくなります。</li>
           <li>上限の無い最上位の階級（例: 1500万円以上）に入る場合は「上位 X% 以内」と表示します。</li>
           <li>グラフの縦軸は「100万円あたりの割合」です。階級の幅が違っても、棒の面積が人数の割合に比例します。</li>
-          <li>統計は標本調査の推計値です。都道府県・性別・年齢を細かく絞り込むほど、標本誤差が大きくなります。</li>
+          <li>統計は標本調査の推計値です。細かく絞り込むほど、標本誤差が大きくなります。</li>
           <li>異なる調査年の金額は物価を調整していない名目額です。</li>
         </ul>
       </section>
     </main>
 
     <footer class="page-footer">
-      <div id="source"></div>
-      <p class="small muted">出典: 政府統計の総合窓口（e-Stat）のデータを加工して作成。</p>
+      <div id="used-data"></div>
+      <p class="small muted" id="credit"></p>
     </footer>
   </div>
 </body>

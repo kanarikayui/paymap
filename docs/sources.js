@@ -1,0 +1,66 @@
+// 統計ごとの説明と表示設定。
+// 変換スクリプトの --source に対応する。データに無い統計は画面に出ない。
+
+const ESTAT_CREDIT = "政府統計の総合窓口（e-Stat）のデータを加工して作成。";
+
+export const SOURCES = {
+  shugyo: {
+    name: "就業構造基本調査",
+    org: "総務省統計局",
+    cycle: "5年ごと",
+    yearSuffix: "調査",
+    target: "15歳以上で、ふだん収入を得る仕事をしている人（有業者）。自営業者・役員・非正規の人も含む。",
+    income: "主な仕事からの年間収入・収益（税込み）。調査日の前1年間。副業・年金・資産収入は含まない。自営業者は売上ではなく収益。",
+    notes: ["都道府県・性別・年齢・就業の形態で絞り込める唯一の統計です。"],
+    credit: ESTAT_CREDIT,
+    dimNames: { region: "都道府県", sex: "性別", age: "年齢", status: "就業の形態" },
+    statusDefault: [/^雇用者/, /^正規/],
+    smallPopulation: 100000,
+  },
+  minkan: {
+    name: "民間給与実態統計調査",
+    org: "国税庁",
+    cycle: "毎年",
+    yearSuffix: "分",
+    target: "民間の事業所に勤める給与所得者。公務員や自営業者は含まない。",
+    income: "1年間に支払われた給与・手当・賞与の合計（税込み、給与所得控除前）。",
+    notes: [
+      "所得階級は「100万円超200万円以下」のように上限を含む区切りです。",
+      "表によって、1年を通じて勤務した人だけを対象にしている場合があります。使用データの表題を確認してください。",
+    ],
+    credit: "国税庁「民間給与実態統計調査」を加工して作成。",
+    dimNames: { sex: "性別", age: "年齢", status: "雇用形態" },
+    statusDefault: [/^給与所得者/, /^正規/],
+    smallPopulation: 100000,
+  },
+  roudou: {
+    name: "労働力調査（詳細集計）",
+    org: "総務省統計局",
+    cycle: "毎年（年平均）",
+    yearSuffix: "平均",
+    target: "役員を除く雇用者。",
+    income: "仕事からの年間収入（税込み、過去1年間）。",
+    notes: ["人数は万人単位で公表されているため、人数の少ない階級は丸めによる誤差が大きくなります。"],
+    credit: ESTAT_CREDIT,
+    dimNames: { sex: "性別", age: "年齢", status: "雇用形態" },
+    statusDefault: [/^役員を除く雇用者/, /^雇用者/],
+    smallPopulation: 1000000,
+  },
+  other: {
+    name: "その他の統計",
+    org: "",
+    cycle: "",
+    yearSuffix: "",
+    target: "",
+    income: "",
+    notes: [],
+    credit: "",
+    dimNames: {},
+    statusDefault: [],
+    smallPopulation: 100000,
+  },
+};
+
+export function sourceInfo(key) {
+  return SOURCES[key] || { ...SOURCES.other, name: key };
+}
