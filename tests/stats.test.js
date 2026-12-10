@@ -1,7 +1,7 @@
 // 位置推定の計算のテスト（node --test で実行）
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { locate, quantile, bracketIndex, pickDataset, cellKey } from "../public/stats.js";
+import { locate, quantile, bracketIndex, pickDataset, cellKey } from "../docs/stats.js";
 
 const B = [
   { label: "100万円未満", lo: 0, hi: 100 },

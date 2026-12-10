@@ -27,7 +27,7 @@
 
 ## データの準備
 
-アプリはリポジトリに統計データを同梱していません。e-Stat から CSV をダウンロードし、変換スクリプトで `public/data/` に JSON を作成してください。
+アプリはリポジトリに統計データを同梱していません。e-Stat から CSV をダウンロードし、変換スクリプトで `docs/data/` に JSON を作成してください。
 
 ### 1. e-Stat から CSV をダウンロードする
 
@@ -65,7 +65,7 @@ python scripts/convert_estat.py raw/shugyo2022_pref.csv --id shugyo2022-pref --p
 - `--fix "列名=値"`: 上記以外の分類（例: 「就業希望の有無」）に複数の値があるとき、1つに固定します。必要なときはエラーメッセージで案内されます。
 - `--year`: CSV に時間軸の列が無い場合だけ指定します。
 
-変換結果は `public/data/<id>.json` に出力され、`public/data/manifest.json` に登録されます。
+変換結果は `docs/data/<id>.json` に出力され、`docs/data/manifest.json` に登録されます。
 
 変換スクリプトは次の処理を行います。
 
@@ -84,19 +84,19 @@ python scripts/convert_estat.py raw/shugyo2022_pref.csv --id shugyo2022-pref --p
 python scripts/convert_estat.py tests/fixtures/synthetic_estat.csv --id demo
 ```
 
-実データを入れたら `public/data/demo.json` を削除し、`public/data/manifest.json` から `demo` の項目を消してください。
+実データを入れたら `docs/data/demo.json` を削除し、`docs/data/manifest.json` から `demo` の項目を消してください。
 
 ## 起動
 
 ES Modules を使っているため、HTML ファイルを直接開くのではなく、ローカルの Web サーバーで表示します。
 
 ```
-python -m http.server 8000 --directory public
+python -m http.server 8000 --directory docs
 ```
 
 ブラウザで http://localhost:8000/ を開きます。
 
-`public/` をそのまま GitHub Pages などの静的ホスティングに置けば公開できます。
+GitHub Pages で公開する場合は、Settings → Pages の「Source」で「Deploy from a branch」を選び、ブランチに `main`、フォルダに `/docs` を指定します。
 
 ## 計算方法
 
@@ -117,7 +117,7 @@ Node.js（計算のテスト）と Python（変換のテスト）を実行しま
 ## ディレクトリ構成
 
 ```
-public/            アプリ本体（静的ファイル）
+docs/              アプリ本体（静的ファイル。GitHub Pages の公開対象）
   index.html
   app.js           画面の制御
   chart.js         ヒストグラムの描画（SVG）

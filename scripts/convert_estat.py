@@ -510,8 +510,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--title", help="表題（省略時はファイルのメタ情報から取得）")
     p.add_argument("--table-no", help="表番号")
     p.add_argument("--url", help="出典URL（e-Stat の表のページ）")
-    p.add_argument("--out", type=Path, default=Path(__file__).resolve().parent.parent / "public" / "data",
-                   help="出力先ディレクトリ（既定: public/data）")
+    p.add_argument("--out", type=Path, default=Path(__file__).resolve().parent.parent / "docs" / "data",
+                   help="出力先ディレクトリ（既定: docs/data）")
     a = p.parse_args(argv)
 
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", a.id):
