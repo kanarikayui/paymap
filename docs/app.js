@@ -242,7 +242,8 @@ function describe(sel) {
   return parts.length ? parts.join("・") : `${state.datasets[0]?.population || ""}全体`;
 }
 
-function renderLegend(hasCompare, compareLabel, label) {
+/** 凡例。年収が未入力のときは「あなた」の項目を出さない。 */
+function renderLegend(hasCompare, compareLabel, label, hasIncome) {
   const lg = $("legend");
   lg.replaceChildren();
   const item = (cls, text) => {
@@ -253,9 +254,9 @@ function renderLegend(hasCompare, compareLabel, label) {
     lg.appendChild(s);
   };
   item("sw-bar", label);
-  item("sw-user", "あなたの階級");
+  if (hasIncome) item("sw-user", "あなたの階級");
   if (hasCompare) item("sw-line", compareLabel);
-  item("sw-marker", "あなたの年収");
+  if (hasIncome) item("sw-marker", "あなたの年収");
 }
 
 function renderTable(ds, counts, compare, userIndex) {
@@ -400,7 +401,11 @@ function update() {
   } else {
     setText("hero-label", "あなたの位置");
     setText("hero-value", "－");
-    setText("hero-sub", "年収を0～100000万円の範囲で入力してください");
+    // 数字として読めない文字が入っているときも value は空になるため、badInput で未入力と区別する
+    const empty = incomeRaw === "" && !$("income").validity.badInput;
+    setText("hero-sub", empty
+      ? "年収を入力すると、上位何%にあたるかを表示します"
+      : "年収を0～100000万円の範囲で入力してください");
   }
   setText("median", med ? (med.atLeast ? `${fmtMan(med.value)}以上` : `約${fmtMan(med.value)}`) : "－");
   setText("your-bracket", loc
@@ -409,7 +414,7 @@ function update() {
   setText("population", fmtPeople(total));
 
   setText("chart-title", `${label}の年収分布（${info.name}、${yearLabel(ds.source, ds.year)}）`);
-  renderLegend(!!compare, compare?.label, label);
+  renderLegend(!!compare, compare?.label, label, !!loc);
   const out = renderChart($("chart"), {
     brackets: ds.brackets,
     counts,
